@@ -2,7 +2,8 @@
 
 Background frames with the target out, insert, scan the horizontal mover, back to
 its start, scan the vertical mover, back to its start, extract. Positions are the
-absolute set values [mm] of mOTR$:X/Y:WRITE:Position, np.linspace(start, stop, steps)::
+absolute set values [mm] of mOTR$:X/Y:WRITE:Position, np.linspace(start, stop, steps); each
+is followed by mOTR$:X/Y:WRITE:Move = 1::
 
     /opt/FlightSimulator/.venv-tutorials/bin/python record_scan.py OTR2 \\
         --x -0.5 0.5 5 --y -0.3 0.3 5
@@ -37,19 +38,25 @@ def write_frames(group, frames):
     group.create_dataset("charge", data=np.array([f.charge for f in frames], float))
 
 
-def scan(f, axis, pv_name, positions, grab, shots):
-    """Set each position, wait, record; the mover is set back to its start value in all cases."""
+def scan(f, axis, prefix, positions, grab, shots):
+    """Set each position, wait, record; the mover is set back to its start value in all cases.
+    A move is <prefix>:WRITE:Position = value [mm], then <prefix>:WRITE:Move = 1."""
     from epics import PV
-    pv = PV(pv_name)
+    pv, go = PV(f"{prefix}:WRITE:Position"), PV(f"{prefix}:WRITE:Move")
+
+    def move(value):
+        pv.put(float(value), wait=True)
+        go.put(1)
+
     start = pv.get()
     if start is None:
-        raise RuntimeError(f"cannot read {pv_name}")
+        raise RuntimeError(f"cannot read {pv.pvname}")
     g = f.create_group(axis)
-    g.attrs.update(pv=pv_name, start_mm=float(start), positions_mm=positions)
+    g.attrs.update(pv=pv.pvname, start_mm=float(start), positions_mm=positions)
     try:
         for i, pos in enumerate(positions):
             print(f"{axis} = {pos:+.4f} mm ({i + 1}/{len(positions)})")
-            pv.put(float(pos))
+            move(pos)
             time.sleep(FIRST_WAIT_S if i == 0 else STEP_WAIT_S)
             frames = [next(grab) for _ in range(shots)]
             step = g.create_group(f"step_{i:03d}")
@@ -58,7 +65,7 @@ def scan(f, axis, pv_name, positions, grab, shots):
             f.flush()
     finally:
         print(f"{axis}: back to {start:+.4f} mm")
-        pv.put(float(start))
+        move(start)
 
 
 def main():
@@ -91,8 +98,8 @@ def main():
             print(f"{args.background} background frames")
             write_frames(f.create_group("background"), [next(grab) for _ in range(args.background)])
             interface.insert_screen(screen)
-            scan(f, "x", f"{base}:X:WRITE:Position", x_pos, grab, args.shots)
-            scan(f, "y", f"{base}:Y:WRITE:Position", y_pos, grab, args.shots)
+            scan(f, "x", f"{base}:X", x_pos, grab, args.shots)
+            scan(f, "y", f"{base}:Y", y_pos, grab, args.shots)
         finally:
             interface.extract_screen(screen)
     print(f"written: {out}")
